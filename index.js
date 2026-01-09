@@ -49,9 +49,9 @@ async function start() {
 // ======================
 // DISCORD BOT EVENTS
 // ======================
-client.once('ready', () => {
-  console.log(`✅ Bot logged in as ${client.user.tag}`);
-  console.log(`✅ Serving ${client.guilds.cache.size} servers`);
+client.once('clientReady', () => {
+  console.log(`Bot logged in as ${client.user.tag}`);
+  console.log(`Serving ${client.guilds.cache.size} servers`);
 });
 
 // Welcome messages (example bot feature)
