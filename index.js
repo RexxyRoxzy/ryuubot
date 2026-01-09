@@ -1,22 +1,25 @@
 // ======================
-// RYUUDA BOT - MAIN FILE
+// RYUUDA BOT - CLEAN VERSION
 // ======================
 require('dotenv').config();
-const { Client, GatewayIntentBits } = require('discord.js');
+const { Client, GatewayIntentBits, Partials } = require('discord.js');
 const express = require('express');
 const cors = require('cors');
 const db = require('./database.js');
 
-// 1. CREATE DISCORD BOT
+// Create Discord bot
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMembers,
     GatewayIntentBits.GuildMessages,
-  ]
+    GatewayIntentBits.MessageContent,
+    GatewayIntentBits.GuildPresences,
+  ],
+  partials: [Partials.Message, Partials.Channel, Partials.Reaction]
 });
 
-// 2. CREATE WEB SERVER
+// Create web server
 const app = express();
 app.use(cors());
 app.use(express.json());
@@ -24,38 +27,52 @@ app.use(express.json());
 const PORT = process.env.PORT || 3000;
 
 // ======================
-// START EVERYTHING
+// BOT READY
 // ======================
-async function start() {
-  try {
-    // Initialize database
-    await db.initializeDatabase();
-    console.log('✅ Database connected');
-    
-    // Start web server
-    app.listen(PORT, () => {
-      console.log(`🌐 Web API running on port ${PORT}`);
-    });
-    
-    // Start Discord bot
-    await client.login(process.env.DISCORD_TOKEN);
-    
-  } catch (error) {
-    console.error('❌ Failed to start:', error);
-    process.exit(1);
-  }
-}
-
-// ======================
-// DISCORD BOT EVENTS
-// ======================
-client.once('clientReady', () => {
-  console.log(`Bot logged in as ${client.user.tag}`);
+client.once('ready', () => {
+  console.log(`${client.user.tag} is online.`);
   console.log(`Serving ${client.guilds.cache.size} servers`);
+  
+  // Set bot status
+  client.user.setActivity('with your servers | /dashboard', { type: 3 });
 });
 
-// Welcome messages (example bot feature)
-client.on('guildMemberAdd', async (member) => {
+// ======================
+// SLASH COMMANDS (Simple)
+// ======================
+client.on('interactionCreate', async interaction => {
+  if (!interaction.isCommand()) return;
+
+  const { commandName } = interaction;
+
+  if (commandName === 'ping') {
+    await interaction.reply(`Pong: ${client.ws.ping}ms`);
+  }
+
+  if (commandName === 'dashboard') {
+    await interaction.reply({
+      content: '**Website:** https://ryuuda.vercel.app/dashboard',
+      ephemeral: true
+    });
+  }
+
+  if (commandName === 'setup') {
+    const settings = await db.getServerSettings(interaction.guildId);
+    
+    await interaction.reply({
+      content: `**Ryuuda Settings for ${interaction.guild.name}**\n` +
+               `Welcome Messages: ${settings.welcome_enabled ? '✅ On' : '❌ Off'}\n` +
+               `Auto Moderation: ${settings.automod_enabled ? '✅ On' : '❌ Off'}\n` +
+               `Manage settings: https://ryuuda.vercel.app/dashboard/server/${interaction.guildId}`,
+      ephemeral: true
+    });
+  }
+});
+
+// ======================
+// WELCOME MESSAGES
+// ======================
+client.on('guildMemberAdd', async member => {
   try {
     const settings = await db.getServerSettings(member.guild.id);
     
@@ -63,14 +80,14 @@ client.on('guildMemberAdd', async (member) => {
       const channel = member.guild.channels.cache.get(settings.welcome_channel);
       if (channel) {
         const message = settings.welcome_message
-          .replace('{user}', member.user.username)
-          .replace('{server}', member.guild.name);
+          .replace(/{user}/g, `<@${member.id}>`)
+          .replace(/{server}/g, member.guild.name);
         
         channel.send(message);
       }
     }
   } catch (error) {
-    console.error('Welcome message error:', error);
+    console.error('Welcome error:', error);
   }
 });
 
@@ -78,7 +95,7 @@ client.on('guildMemberAdd', async (member) => {
 // WEB API ENDPOINTS
 // ======================
 
-// Homepage
+// Health check
 app.get('/', (req, res) => {
   res.json({
     status: 'online',
@@ -106,10 +123,9 @@ app.get('/api/guild-info', async (req, res) => {
     res.json({
       id: guild.id,
       name: guild.name,
-      icon: guild.iconURL({ size: 256 }),
+      icon: guild.iconURL({ size: 256, dynamic: true }),
       memberCount: guild.memberCount,
-      ownerId: guild.ownerId,
-      features: guild.features
+      ownerId: guild.ownerId
     });
     
   } catch (error) {
@@ -135,7 +151,9 @@ app.get('/api/guild-stats', async (req, res) => {
     
     guild.members.cache.forEach(member => {
       if (member.user.bot) bots++;
-      if (member.presence?.status !== 'offline') online++;
+      if (member.presence?.status && member.presence.status !== 'offline') {
+        online++;
+      }
     });
     
     res.json({
@@ -146,6 +164,7 @@ app.get('/api/guild-stats', async (req, res) => {
     });
     
   } catch (error) {
+    console.error('Stats error:', error);
     res.json({
       total: 100,
       online: 45,
@@ -155,7 +174,7 @@ app.get('/api/guild-stats', async (req, res) => {
   }
 });
 
-// GET server settings
+// Get settings
 app.get('/api/guild-settings', async (req, res) => {
   const { guildId } = req.query;
   
@@ -187,7 +206,7 @@ app.get('/api/guild-settings', async (req, res) => {
   }
 });
 
-// POST save server settings
+// Save settings
 app.post('/api/guild-settings', async (req, res) => {
   const { guildId } = req.query;
   const settings = req.body;
@@ -197,7 +216,6 @@ app.post('/api/guild-settings', async (req, res) => {
   }
   
   try {
-    // Convert frontend format to database format
     const dbSettings = {
       welcome_enabled: settings.welcome?.enabled ?? true,
       welcome_channel: settings.welcome?.channel || null,
@@ -211,7 +229,7 @@ app.post('/api/guild-settings', async (req, res) => {
     const success = await db.saveServerSettings(guildId, dbSettings);
     
     if (success) {
-      res.json({ success: true, message: 'Settings saved to database' });
+      res.json({ success: true, message: 'Settings saved' });
     } else {
       res.status(500).json({ error: 'Failed to save' });
     }
@@ -221,7 +239,7 @@ app.post('/api/guild-settings', async (req, res) => {
   }
 });
 
-// Get all channels in a server (for dropdowns)
+// Get channels for dropdown
 app.get('/api/guild-channels', async (req, res) => {
   const { guildId } = req.query;
   
@@ -249,5 +267,27 @@ app.get('/api/guild-channels', async (req, res) => {
   }
 });
 
-// Start the bot
+// ======================
+// START BOT & SERVER
+// ======================
+async function start() {
+  try {
+    // Initialize database
+    await db.initializeDatabase();
+    console.log('Database connected');
+    
+    // Start web server
+    app.listen(PORT, () => {
+      console.log(`API running on port ${PORT}`);
+    });
+    
+    // Start Discord bot
+    await client.login(process.env.DISCORD_TOKEN);
+    
+  } catch (error) {
+    console.error('Failed to start:', error);
+    process.exit(1);
+  }
+}
+
 start();
