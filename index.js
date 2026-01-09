@@ -1,8 +1,8 @@
 // ======================
-// RYUUDA BOT - CLEAN VERSION
+// RYUUDA BOT - COMPLETE FIXED VERSION
 // ======================
 require('dotenv').config();
-const { Client, GatewayIntentBits, Partials } = require('discord.js');
+const { Client, GatewayIntentBits, Partials, REST, Routes } = require('discord.js');
 const express = require('express');
 const cors = require('cors');
 const db = require('./database.js');
@@ -21,7 +21,64 @@ const client = new Client({
 
 // Create web server
 const app = express();
-app.use(cors());
+
+// ======================
+// FIXED CORS CONFIGURATION
+// ======================
+app.use(cors({
+  origin: function(origin, callback) {
+    // Allow requests with no origin (like mobile apps or curl requests)
+    if (!origin) return callback(null, true);
+    
+    const allowedOrigins = [
+      'https://ryuuda.vercel.app',
+      'https://ryuuda.vercel.app',
+      'http://localhost:3000',
+      'http://localhost:5173',
+      'https://railway.app'
+    ];
+    
+    if (allowedOrigins.includes(origin) || origin.endsWith('.vercel.app') || origin.endsWith('.railway.app')) {
+      return callback(null, true);
+    } else {
+      console.log('Blocked by CORS:', origin);
+      return callback(new Error('Not allowed by CORS'));
+    }
+  },
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With']
+}));
+
+// Handle preflight requests
+app.options('*', cors());
+
+// Additional CORS headers
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  
+  // Dynamically set the origin if it's in our allowed list
+  const allowedOrigins = [
+    'https://ryuuda.vercel.app',
+    'http://localhost:3000',
+    'https://railway.app'
+  ];
+  
+  if (origin && (allowedOrigins.includes(origin) || origin.endsWith('.vercel.app'))) {
+    res.header('Access-Control-Allow-Origin', origin);
+  }
+  
+  res.header('Access-Control-Allow-Credentials', 'true');
+  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization');
+  
+  if (req.method === 'OPTIONS') {
+    return res.status(200).end();
+  }
+  
+  next();
+});
+
 app.use(express.json());
 
 const PORT = process.env.PORT || 3000;
@@ -35,10 +92,48 @@ client.once('ready', () => {
   
   // Set bot status
   client.user.setActivity('with your servers | /dashboard', { type: 3 });
+  
+  // Register slash commands
+  registerSlashCommands();
 });
 
 // ======================
-// SLASH COMMANDS (Simple)
+// SLASH COMMANDS REGISTRATION
+// ======================
+async function registerSlashCommands() {
+  try {
+    const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN);
+    
+    const commands = [
+      {
+        name: 'ping',
+        description: 'Check if bot is responsive'
+      },
+      {
+        name: 'dashboard',
+        description: 'Get link to web dashboard'
+      },
+      {
+        name: 'setup',
+        description: 'Check bot settings for this server'
+      }
+    ];
+    
+    console.log('Registering slash commands...');
+    
+    await rest.put(
+      Routes.applicationCommands(process.env.CLIENT_ID),
+      { body: commands }
+    );
+    
+    console.log('Slash commands registered!');
+  } catch (error) {
+    console.error('Failed to register commands:', error);
+  }
+}
+
+// ======================
+// SLASH COMMANDS HANDLING
 // ======================
 client.on('interactionCreate', async interaction => {
   if (!interaction.isCommand()) return;
@@ -46,12 +141,12 @@ client.on('interactionCreate', async interaction => {
   const { commandName } = interaction;
 
   if (commandName === 'ping') {
-    await interaction.reply(`Pong: ${client.ws.ping}ms`);
+    await interaction.reply(`🏓 Pong! ${client.ws.ping}ms`);
   }
 
   if (commandName === 'dashboard') {
     await interaction.reply({
-      content: '**Website:** https://ryuuda.vercel.app/dashboard',
+      content: '**Dashboard:** https://ryuuda.vercel.app/dashboard',
       ephemeral: true
     });
   }
@@ -60,7 +155,7 @@ client.on('interactionCreate', async interaction => {
     const settings = await db.getServerSettings(interaction.guildId);
     
     await interaction.reply({
-      content: `**Ryuuda Settings for ${interaction.guild.name}**\n` +
+      content: `⚙️ **Ryuuda Settings for ${interaction.guild.name}**\n` +
                `Welcome Messages: ${settings.welcome_enabled ? '✅ On' : '❌ Off'}\n` +
                `Auto Moderation: ${settings.automod_enabled ? '✅ On' : '❌ Off'}\n` +
                `Manage settings: https://ryuuda.vercel.app/dashboard/server/${interaction.guildId}`,
@@ -101,7 +196,8 @@ app.get('/', (req, res) => {
     status: 'online',
     bot: client.user?.tag || 'Starting...',
     guilds: client.guilds.cache.size,
-    uptime: process.uptime()
+    uptime: process.uptime(),
+    dashboard: 'https://ryuuda.vercel.app/dashboard'
   });
 });
 
@@ -267,6 +363,15 @@ app.get('/api/guild-channels', async (req, res) => {
   }
 });
 
+// Test endpoint for CORS
+app.get('/api/test', (req, res) => {
+  res.json({
+    message: 'CORS is working!',
+    timestamp: new Date().toISOString(),
+    allowedOrigins: ['ryuuda.vercel.app', 'localhost:3000']
+  });
+});
+
 // ======================
 // START BOT & SERVER
 // ======================
@@ -279,13 +384,15 @@ async function start() {
     // Start web server
     app.listen(PORT, () => {
       console.log(`API running on port ${PORT}`);
+      console.log(`Test URL: http://localhost:${PORT}`);
+      console.log(`Test CORS: http://localhost:${PORT}/api/test`);
     });
     
     // Start Discord bot
     await client.login(process.env.DISCORD_TOKEN);
     
   } catch (error) {
-    console.error('Failed to start:', error);
+    console.error('❌ Failed to start:', error);
     process.exit(1);
   }
 }
